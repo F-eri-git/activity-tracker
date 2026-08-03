@@ -20,7 +20,7 @@ html, body, #root {
 .screen {
   flex: 1;
   overflow-y: auto;
-  padding: 22px 20px 16px;
+  padding: calc(22px + env(safe-area-inset-top)) 20px 16px;
   -webkit-overflow-scrolling: touch;
 }
 
