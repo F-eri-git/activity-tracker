@@ -1,80 +1,52 @@
 #!/usr/bin/env python3
-"""One-off icon generator: draws an accent-purple square with a light
-flame glyph and writes it as PNG at 180/192/512px. Pure stdlib (zlib +
-struct) — no Pillow/cairosvg available in this environment. Not used at
-runtime; run once, then the icons/*.png outputs are what the app ships."""
-import math
-import struct
-import zlib
+"""Icon generator: draws an accent-purple square with a mountain + flag +
+clock glyph (goal / milestone motif) and writes it as PNG at 180/192/512px.
+Uses Pillow, supersampled 4x then downscaled for anti-aliased edges.
+Not used at runtime; run once, then icons/*.png outputs are what the app ships."""
+from PIL import Image, ImageDraw
 
-BG = (0x91, 0x84, 0xd9, 255)     # --color-accent
-FG = (0x16, 0x18, 0x26, 255)     # --color-bg, used for the glyph so it reads on the accent square
+BG = (0x91, 0x84, 0xd9, 255)  # --color-accent
+FG = (0x16, 0x18, 0x26, 255)  # --color-bg, glyph color so it reads on the accent square
 
-def flame_polygon(cx, cy, r):
-    """Teardrop/flame silhouette: a tip point plus a circular arc for the body,
-    guaranteed to be a simple (non-self-intersecting) polygon."""
-    tip = (cx, cy - r * 1.8)
-    body_cy = cy + r * 0.25
-    pts = [tip]
-    start_deg, end_deg = -60, 240
-    steps = 40
-    for i in range(steps + 1):
-        deg = start_deg + (end_deg - start_deg) * i / steps
-        rad = math.radians(deg)
-        pts.append((cx + r * math.cos(rad), body_cy + r * math.sin(rad)))
-    return pts
+DESIGN = 512  # all coordinates below are authored in this 512x512 space
+SUPERSAMPLE = 4
 
-def point_in_polygon(x, y, poly):
-    inside = False
-    n = len(poly)
-    j = n - 1
-    for i in range(n):
-        xi, yi = poly[i]
-        xj, yj = poly[j]
-        if ((yi > y) != (yj > y)) and (x < (xj - xi) * (y - yi) / (yj - yi) + xi):
-            inside = not inside
-        j = i
-    return inside
 
 def render(size):
-    r = size * 0.24
-    cx, cy = size / 2, size / 2 + size * 0.06
-    poly = flame_polygon(cx, cy, r)
-    minx = max(0, int(min(p[0] for p in poly)) - 1)
-    maxx = min(size, int(max(p[0] for p in poly)) + 2)
-    miny = max(0, int(min(p[1] for p in poly)) - 1)
-    maxy = min(size, int(max(p[1] for p in poly)) + 2)
+    S = size * SUPERSAMPLE
+    img = Image.new('RGBA', (S, S), BG)
+    d = ImageDraw.Draw(img)
 
-    pixels = [[BG for _ in range(size)] for _ in range(size)]
-    for y in range(miny, maxy):
-        for x in range(minx, maxx):
-            if point_in_polygon(x + 0.5, y + 0.5, poly):
-                pixels[y][x] = FG
-    return pixels
+    def pt(x, y):
+        return (x * S / DESIGN, y * S / DESIGN)
 
-def write_png(path, pixels):
-    height = len(pixels)
-    width = len(pixels[0])
-    raw = bytearray()
-    for row in pixels:
-        raw.append(0)  # filter type 0 (none)
-        for (r, g, b, a) in row:
-            raw += bytes((r, g, b, a))
-    compressed = zlib.compress(bytes(raw), 9)
+    # Back peak (smaller, upper-left)
+    d.polygon([pt(210, 140), pt(150, 292), pt(272, 292)], fill=FG)
 
-    def chunk(tag, data):
-        return (struct.pack('>I', len(data)) + tag + data +
-                struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff))
+    # Front peak (larger, lower-right), drawn on top
+    d.polygon([pt(302, 192), pt(188, 342), pt(392, 342)], fill=FG)
 
-    sig = b'\x89PNG\r\n\x1a\n'
-    ihdr = struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0)
-    with open(path, 'wb') as f:
-        f.write(sig)
-        f.write(chunk(b'IHDR', ihdr))
-        f.write(chunk(b'IDAT', compressed))
-        f.write(chunk(b'IEND', b''))
+    # Flag pole, rising from the back peak's summit
+    pole_w = 6 * S / DESIGN
+    d.line([pt(210, 140), pt(210, 88)], fill=FG, width=int(pole_w))
+    # Flag pennant
+    d.polygon([pt(210, 90), pt(262, 106), pt(210, 122)], fill=FG)
+
+    # Clock, overlapping the base of the front peak
+    ccx, ccy, cr = 366, 312, 56
+    d.ellipse([pt(ccx - cr, ccy - cr), pt(ccx + cr, ccy + cr)], fill=FG)
+    inner = cr - 8
+    d.ellipse([pt(ccx - inner, ccy - inner), pt(ccx + inner, ccy + inner)], fill=BG)
+    # Hour + minute hands
+    hand_w = 7 * S / DESIGN
+    d.line([pt(ccx, ccy), pt(ccx, ccy - inner + 12)], fill=FG, width=int(hand_w))
+    d.line([pt(ccx, ccy), pt(ccx + inner - 18, ccy)], fill=FG, width=int(hand_w))
+    d.ellipse([pt(ccx - 5, ccy - 5), pt(ccx + 5, ccy + 5)], fill=FG)
+
+    return img.resize((size, size), Image.LANCZOS)
+
 
 if __name__ == '__main__':
     for size in (180, 192, 512):
-        write_png(f'icon-{size}.png', render(size))
+        render(size).save(f'icon-{size}.png')
         print(f'wrote icon-{size}.png')
